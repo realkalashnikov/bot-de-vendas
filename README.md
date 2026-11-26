@@ -39,7 +39,13 @@ No Discord, abra **Configurações → Pagamentos → Conectar**. Entre no naveg
 | [Stripe Checkout](https://docs.stripe.com/checkout/fulfillment) | Use a chave da API do ambiente correspondente e o segredo `whsec_…` do endpoint. Assine `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `charge.refunded`, `charge.dispute.created` e `charge.dispute.closed`. Pix e Stripe Link podem aparecer conforme a elegibilidade e os métodos ativos na Stripe. |
 | [AbacatePay v2](https://docs.abacatepay.com/pages/notificacoes/webhooks) | Use uma chave `abc_dev_…` ou `abc_prod_…` com `PRODUCT:CREATE`, `PRODUCT:READ`, `CHECKOUT:CREATE` e `CHECKOUT:READ`. Cadastre `checkout.completed`, `checkout.refunded` e `checkout.disputed` com um segredo de ao menos 32 caracteres. As formas disponíveis dependem da conta. |
 
-Após pagar, o comprador pode acompanhar o status no painel de pedidos, mesmo com DMs fechadas. A entrega é manual e registrada pelo administrador. Para conferir a integração, repita a compra de sandbox em dois servidores, cada um com sua conta e configuração próprias. Faça isso para cada provedor antes de aceitar pagamentos em produção. A confirmação local não substitui o sandbox: ele valida credenciais, checkout e entrega de webhooks reais.
+### Testar pelo painel
+
+1. Conecte a conta com **Ambiente → Teste**. No Mercado Pago, use o token de teste `TEST-…`. O ambiente de teste tem um endpoint próprio e não substitui a conta de produção.
+2. Em **Configurações → Pagamentos**, clique em **Testar integração** e abra a página de teste. O valor nominal é **R$ 5,00 simulado**, sem débito real. Use o cartão de teste da Stripe, o comprador e o cartão de teste do Mercado Pago, ou **Simular Pagamento** na AbacatePay. Faça a simulação apenas no checkout oficial.
+3. Volte ao Discord e clique em **Atualizar teste**. O painel distingue um pagamento encontrado ao consultar a API de um pagamento confirmado por **webhook**. A compra de teste fica fora do catálogo, da lista de vendas e das entregas.
+
+Em produção, o comprador acompanha o status no painel de pedidos, mesmo com DMs fechadas. A entrega é manual e registrada pelo administrador. Para conferir o isolamento, repita o teste em dois servidores com contas próprias antes de aceitar pagamentos reais.
 
 ## Desenvolvimento
 

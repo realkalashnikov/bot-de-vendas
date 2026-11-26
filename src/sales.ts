@@ -130,6 +130,53 @@ export class Sales {
     return this.refresh(order);
   }
 
+  async sandbox(
+    guild: string,
+    user: string,
+    provider: Provider,
+    request: string,
+  ) {
+    const sandbox = (await this.store.sandboxRoutes(guild)).find(
+      (route) => route.provider === provider,
+    );
+    const account = sandbox && (await this.store.account(sandbox.account_id));
+    const credential = account && (await this.credential(account));
+    if (!account || !credential?.sandbox) {
+      throw new UserError(
+        "Conecte uma conta no ambiente de teste para usar esta opção. Uma conta de produção nunca é cobrada pelo botão de teste.",
+      );
+    }
+    if (provider === "mercadopago" && !credential.apiKey?.startsWith("TEST-")) {
+      throw new UserError(
+        "Reconecte o Mercado Pago com um token de teste que comece com TEST-.",
+      );
+    }
+    const order = await this.store.sandboxOrder(account, user, request);
+    return this.refresh(order);
+  }
+
+  async separateLegacySandboxAccounts() {
+    const accounts = await this.store.db
+      .query<Account>(`SELECT payment_accounts.* FROM payment_routes
+      JOIN payment_accounts ON payment_routes.account_id = payment_accounts.id`);
+    for (const account of accounts) {
+      if (!unseal(account.secret_data, this.key, this.scope(account)).sandbox)
+        continue;
+      await this.store.db.query(
+        `INSERT INTO sandbox_routes (guild_id, provider, account_id)
+        VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        account.guild_id,
+        account.provider,
+        account.id,
+      );
+      await this.store.disableProvider(
+        account.guild_id,
+        account.provider,
+        account.id,
+      );
+    }
+  }
+
   private async saveCheckout(order: Order, checkout: Checkout) {
     await this.store.db.query(
       `UPDATE orders SET checkout_id = $2, checkout_url = $3, expires_at = $4,
@@ -150,6 +197,8 @@ export class Sales {
         "A conta de pagamento deste pedido não está disponível.",
       );
     const credential = await this.credential(account);
+    if (order.sandbox_test && !credential.sandbox)
+      throw new UserError("O teste precisa de uma conta do ambiente de teste.");
     if (order.state === "creating") {
       const [claimed] = await this.store.db.query(
         "UPDATE orders SET create_attempted = 1 WHERE id = $1 AND state = 'creating' AND create_attempted = 0 RETURNING id",
@@ -204,7 +253,7 @@ export class Sales {
     return (await this.store.order(order.guild_id, order.id))!;
   }
 
-  async apply(account: Account, payment: Payment) {
+  async apply(account: Account, payment: Payment, fromWebhook = false) {
     if (
       !z.uuid().safeParse(payment.order).success ||
       payment.currency !== "BRL" ||
@@ -223,9 +272,20 @@ export class Sales {
     )
       return false;
     if (payment.state === "paid") {
+      if (fromWebhook && order.sandbox_test) {
+        await this.store.db.query(
+          `UPDATE orders SET webhook_confirmed_at = COALESCE(webhook_confirmed_at, $2)
+          WHERE id = $1 AND (payment_id IS NULL OR payment_id = $3)
+          AND (CAST($4 AS TEXT) IS NULL OR checkout_id IS NULL OR checkout_id = $4)`,
+          order.id,
+          now(),
+          payment.id,
+          payment.checkout ?? null,
+        );
+      }
       const [updated] = await this.store.db.query(
         `UPDATE orders SET state = CASE WHEN delivered_by IS NULL THEN 'paid' ELSE 'delivered' END, payment_id = $2,
-        paid_at = COALESCE(paid_at, $3), notice = CASE WHEN paid_at IS NULL THEN 'pending' ELSE notice END,
+        paid_at = COALESCE(paid_at, $3), notice = CASE WHEN paid_at IS NULL AND sandbox_test = 0 THEN 'pending' ELSE notice END,
         checkout_id = COALESCE(checkout_id, $4)
         WHERE id = $1 AND state IN ('creating', 'pending', 'review')
         AND (payment_id IS NULL OR payment_id = $2) AND (CAST($4 AS TEXT) IS NULL OR checkout_id IS NULL OR checkout_id = $4) RETURNING id`,

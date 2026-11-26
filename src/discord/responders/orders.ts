@@ -34,7 +34,7 @@ export default [
         const order = await bot.store.order(i.guildId!, id);
         const admin = isAdmin(i);
         const buyer = order?.buyer_id === i.user.id;
-        if (!order || (!admin && !buyer))
+        if (!order || order.sandbox_test || (!admin && !buyer))
           throw new UserError("Pedido não encontrado.");
         if (action === "deliver")
           await bot.store.deliver(i.guildId!, id, i.user.id);

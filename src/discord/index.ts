@@ -28,6 +28,12 @@ import {
 import { panel } from "#menus/ui";
 
 export type OrderServices = {
+  sandbox(
+    guild: string,
+    user: string,
+    provider: Provider,
+    request: string,
+  ): Promise<Order>;
   start(
     guild: string,
     buyer: string,

@@ -137,7 +137,7 @@ export function createServer(
     };
     account.secret_data = seal(credential, sales.key, sales.scope(account));
     await sales.store.connectAccount(account);
-    await sales.store.enableAccount(account);
+    await sales.store.enableAccount(account, credential.sandbox);
   }
 
   app.get("/health", async () => ({ ok: true }));
@@ -361,7 +361,9 @@ export function createServer(
       .send(
         page(
           "Conta conectada",
-          "<p>Volte ao painel do Discord. O provedor já está ativo.</p>",
+          credential.sandbox
+            ? "<p>Volte ao Discord e selecione Testar integração. Esta conta não aparece no catálogo público.</p>"
+            : "<p>Volte ao painel do Discord. O provedor já está ativo.</p>",
         ),
       );
   });
@@ -466,7 +468,7 @@ export function createServer(
       },
     );
     if (result === false) return reply.code(401).send();
-    if (result) await sales.apply(account, result);
+    if (result) await sales.apply(account, result, true);
     return reply.code(200).send({ received: true });
   });
   return app;

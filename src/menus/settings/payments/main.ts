@@ -2,7 +2,11 @@ import { providerNames, providers, type Provider } from "#database/store";
 import { createSection } from "@magicyan/discord";
 import { brBuilder, button, createRow, screen, Separator } from "#menus/ui";
 
-export function main(active: Provider[], preferred: Provider | null) {
+export function main(
+  active: Provider[],
+  preferred: Provider | null,
+  sandbox: Provider[] = [],
+) {
   const accounts = providers.flatMap((provider, index) => {
     const connected = active.includes(provider);
     const status = connected
@@ -11,7 +15,11 @@ export function main(active: Provider[], preferred: Provider | null) {
         : "Ativo"
       : "Inativo";
     const section = createSection(
-      brBuilder(`### ${providerNames[provider]}`, `-# ${status}`),
+      brBuilder(
+        `### ${providerNames[provider]}`,
+        `-# Produção: ${status}`,
+        `-# Ambiente de teste: ${sandbox.includes(provider) ? "Conectado" : "Conecte uma conta de teste"}`,
+      ),
       button(
         `payments:connect:${provider}`,
         `Conectar ${providerNames[provider]}`,
@@ -29,7 +37,14 @@ export function main(active: Provider[], preferred: Provider | null) {
           ),
         ]
       : [];
-    return [...(index ? [Separator.Default] : []), section, ...controls];
+    return [
+      ...(index ? [Separator.Default] : []),
+      section,
+      ...controls,
+      ...(sandbox.includes(provider)
+        ? [createRow(button(`payments:test:${provider}`, "Testar integração"))]
+        : []),
+    ];
   });
   return screen(
     "Pagamentos",

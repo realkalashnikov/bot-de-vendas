@@ -96,6 +96,17 @@ ALTER TABLE orders ADD COLUMN notice_at TEXT;
 ALTER TABLE payment_accounts ADD COLUMN refresh_until TEXT;
 `;
 
+const sandboxSchema = `
+ALTER TABLE orders ADD COLUMN sandbox_test INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN webhook_confirmed_at TEXT;
+CREATE TABLE sandbox_routes (
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  provider TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES payment_accounts(id),
+  PRIMARY KEY (guild_id, provider)
+);
+`;
+
 async function migrate(db: Database) {
   await db.query(
     "CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY)",
@@ -104,6 +115,7 @@ async function migrate(db: Database) {
     initialSchema,
     storefrontSchema,
     paymentSchema,
+    sandboxSchema,
   ].entries()) {
     const version = index + 1;
     if (

@@ -157,10 +157,71 @@ for (const database of configs) {
       assert.equal((await sales.invite(token)).guild_id, guild);
       assert.equal((await sales.invite(token, true)).user_id, "admin");
       assert.equal(await sales.invite(token, true), undefined);
+
+      const sandboxAccount = {
+        ...account,
+        id: randomUUID(),
+        provider: "stripe",
+      };
+      sandboxAccount.secret_data = seal(
+        { ...credentials, apiKey: "sk_test_local" },
+        key,
+        sales.scope(sandboxAccount),
+      );
+      await store.connectAccount(sandboxAccount);
+      await store.enableAccount(sandboxAccount, true);
+      assert.equal(
+        (await store.routes(guild)).some(
+          (route) => route.provider === "stripe",
+        ),
+        false,
+      );
+      await assert.rejects(
+        sales.sandbox(guild, "admin", "mercadopago", randomUUID()),
+        /ambiente de teste/,
+      );
+      let sandboxOrder;
+      globalThis.fetch = async (url) => {
+        assert.equal(url, "https://api.stripe.com/v1/checkout/sessions");
+        return Response.json({
+          id: "cs_test_panel",
+          url: "https://checkout.stripe.com/test-panel",
+        });
+      };
+      try {
+        sandboxOrder = await sales.sandbox(
+          guild,
+          "admin",
+          "stripe",
+          randomUUID(),
+        );
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+      assert.equal(sandboxOrder.state, "pending");
+      assert.equal(
+        sandboxOrder.checkout_url,
+        "https://checkout.stripe.com/test-panel",
+      );
+      assert.equal((await store.products(guild, true, 0)).length, 1);
+      assert.equal((await store.orders(guild, null, 0)).length, 1);
+      const sandboxPayment = { ...payment, order: sandboxOrder.id };
+      await sales.apply(sandboxAccount, sandboxPayment);
+      assert.equal(
+        (await store.order(guild, sandboxOrder.id)).webhook_confirmed_at,
+        null,
+      );
+      await sales.apply(sandboxAccount, sandboxPayment, true);
+      assert.ok(
+        (await store.order(guild, sandboxOrder.id)).webhook_confirmed_at,
+      );
+      await assert.rejects(store.deliver(guild, sandboxOrder.id, "admin"));
+      await sales.notify(async () => assert.fail("Teste não deve enviar DM"));
     } finally {
       await server.close();
       for (const table of [
         "orders",
+        "sandbox_routes",
         "payment_routes",
         "payment_accounts",
         "products",
@@ -193,7 +254,7 @@ test("menus renderizam Components V2 e traduzem a herança da regra", () => {
       ["configuracoes", "produtos", "loja", "pedidos"],
       true,
     ),
-    menus.settings.payments.main(["mercadopago"], "mercadopago"),
+    menus.settings.payments.main(["mercadopago"], "mercadopago", ["stripe"]),
     menus.store.catalog(
       [
         {
@@ -267,6 +328,7 @@ test("checkouts dos três provedores carregam referência e preço em BRL", asyn
       return Response.json({
         id: "preference",
         init_point: "https://www.mercadopago.com.br/checkout",
+        sandbox_init_point: "https://sandbox.mercadopago.com.br/checkout",
       });
     }
     assert.equal(url.hostname, "api.abacatepay.com");

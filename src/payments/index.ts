@@ -107,7 +107,11 @@ const ab = "https://api.abacatepay.com/v2";
 const abPublicKey =
   "t9dXRhHHo3yDEj5pVDYz0frf7q6bMKyMRmxxCPIPp3RCplBfXRxqlC6ZpiWmOqj4L63qEaeUOtrCI8P0VMUgo6iIga2ri9ogaHFs0WIIywSMg0q7RmBfybe1E5XJcfC4IW3alNqym0tXoAKkzvfEjZxV6bE0oG2zJrNNYmUCKZyV0KZ3JS8Votf9EAWWYdiDkMkpbMdPggfh1EqHlVkMiTady6jOR3hyzGEHrIz2Ret0xHKMbiqkr9HS1JhNHDX9";
 const safeUrl = z.url().refine((url) => new URL(url).protocol === "https:");
-const mpPreference = z.object({ id: z.string(), init_point: safeUrl });
+const mpPreference = z.object({
+  id: z.string(),
+  init_point: safeUrl,
+  sandbox_init_point: safeUrl.nullish(),
+});
 const identifier = z
   .union([z.string().min(1), z.number().int()])
   .transform(String);
@@ -238,7 +242,11 @@ export async function validateAccount(
   credential: Credential,
 ) {
   const key = credential.accessToken ?? credential.apiKey!;
-  if (provider === "mercadopago") await auth(`${mp}/users/me`, key);
+  if (provider === "mercadopago") {
+    if (credential.sandbox !== key.startsWith("TEST-"))
+      throw new ProviderError(400, "ambiente da credencial do Mercado Pago");
+    await auth(`${mp}/users/me`, key);
+  }
   if (provider === "stripe")
     await stripe(key).checkout.sessions.list({ limit: 1 });
   if (provider === "abacatepay")
@@ -316,7 +324,13 @@ export async function createCheckout(
         order.id,
       ),
     );
-    return { id: response.id, url: response.init_point, expires: expiration };
+    return {
+      id: response.id,
+      url: credential.sandbox
+        ? safeUrl.parse(response.sandbox_init_point)
+        : response.init_point,
+      expires: expiration,
+    };
   }
   const product = z.object({ id: z.string(), price: z.number() });
   const externalId = `${order.guild_id}-${order.product_id}-${order.cents}`;
@@ -383,7 +397,9 @@ export async function recoverCheckout(
       return null;
     return {
       id: details.id,
-      url: details.init_point,
+      url: credential.sandbox
+        ? safeUrl.parse(details.sandbox_init_point)
+        : details.init_point,
       expires: new Date(Date.parse(order.created_at) + 3_600_000).toISOString(),
     };
   }

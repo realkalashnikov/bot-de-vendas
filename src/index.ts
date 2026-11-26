@@ -58,6 +58,7 @@ async function main() {
     await db.close();
   }
   try {
+    await sales.separateLegacySandboxAccounts();
     await bot.start();
     await server.listen({ host: config.http.host, port: config.http.port });
     console.log(`Bot conectado; HTTP na porta ${config.http.port}.`);
