@@ -12,7 +12,7 @@ for (const config of configs) test(`persistência: ${config.type}`, async () => 
     await db.query('INSERT INTO settings (guild_id, prefix) VALUES ($2, $1)', '!', guild);
     const [settings] = await db.query('SELECT mode, prefix FROM settings WHERE guild_id = $1', guild);
     assert.deepEqual({ ...settings }, { mode: 'slash', prefix: '!' });
-    await assert.rejects(db.query('INSERT INTO command_modes VALUES ($1, $2, $3)', guild, 'loja', 'invalid'));
+    await assert.rejects(db.query('UPDATE settings SET mode = $2 WHERE guild_id = $1', guild, 'invalid'));
   } finally {
     await db.query('DELETE FROM settings WHERE guild_id = $1', guild);
     await db.close();

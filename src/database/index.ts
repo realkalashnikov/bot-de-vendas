@@ -11,7 +11,7 @@ export interface Database {
   close(): Promise<void>;
 }
 
-const migration = `
+const initialSchema = `
 CREATE TABLE IF NOT EXISTS settings (
   guild_id TEXT PRIMARY KEY,
   prefix TEXT NOT NULL DEFAULT '!',
@@ -75,15 +75,36 @@ CREATE TABLE IF NOT EXISTS connections (
 );
 `;
 
+const storefrontSchema = `
+ALTER TABLE settings ADD COLUMN overrides TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE payment_accounts RENAME COLUMN active TO ready;
+ALTER TABLE orders ADD COLUMN expires_at TEXT;
+DROP INDEX active_payment_account;
+DROP TABLE command_modes;
+CREATE TABLE payment_routes (
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  provider TEXT NOT NULL,
+  account_id TEXT NOT NULL REFERENCES payment_accounts(id),
+  PRIMARY KEY (guild_id, provider)
+);
+CREATE UNIQUE INDEX open_order ON orders(guild_id, buyer_id, product_id, account_id) WHERE state IN ('creating', 'pending');
+`;
+
+async function migrate(db: Database) {
+  await db.query("CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY)");
+  for (const [index, sql] of [initialSchema, storefrontSchema].entries()) {
+    const version = index + 1;
+    if ((await db.query("SELECT version FROM schema_versions WHERE version = $1", version)).length) continue;
+    for (const statement of sql.split(";").filter((part) => part.trim())) await db.query(statement);
+    await db.query("INSERT INTO schema_versions VALUES ($1)", version);
+  }
+}
+
 export async function openDatabase(config: Config["database"], url?: string): Promise<Database> {
   if (config.type === "sqlite") {
     if (config.path !== ":memory:") mkdirSync(dirname(config.path), { recursive: true });
     const db = new DatabaseSync(config.path);
-    try {
-      db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
-      db.exec(`BEGIN; ${migration} COMMIT;`);
-    } catch (error) { db.close(); throw error; }
-    return {
+    const connection: Database = {
       // SQLite's $1 syntax binds named parameters, unlike PostgreSQL. Use numbered ? placeholders.
       async query<T>(sql: string, ...values: Value[]) {
         const bindings: Value[] = [];
@@ -95,10 +116,22 @@ export async function openDatabase(config: Config["database"], url?: string): Pr
       },
       async close() { db.close(); },
     };
+    try {
+      db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;");
+      await migrate(connection);
+      db.exec("COMMIT");
+    } catch (error) { db.close(); throw error; }
+    return connection;
   }
   const pool = new pg.Pool({ connectionString: url ?? requiredEnv("DATABASE_URL") });
   try {
-    await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(80319724); ${migration} COMMIT;`);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN; SELECT pg_advisory_xact_lock(80319724);");
+      await migrate({ async query<T>(sql: string, ...values: Value[]) { return (await client.query(sql, values)).rows as T[]; }, close: async () => {} });
+      await client.query("COMMIT");
+    } catch (error) { await client.query("ROLLBACK"); throw error; }
+    finally { client.release(); }
   } catch (error) { await pool.end(); throw error; }
   return {
     async query<T>(sql: string, ...values: Value[]) { return (await pool.query(sql, values)).rows as T[]; },
