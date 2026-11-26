@@ -107,6 +107,7 @@ const ab = "https://api.abacatepay.com/v2";
 const abPublicKey =
   "t9dXRhHHo3yDEj5pVDYz0frf7q6bMKyMRmxxCPIPp3RCplBfXRxqlC6ZpiWmOqj4L63qEaeUOtrCI8P0VMUgo6iIga2ri9ogaHFs0WIIywSMg0q7RmBfybe1E5XJcfC4IW3alNqym0tXoAKkzvfEjZxV6bE0oG2zJrNNYmUCKZyV0KZ3JS8Votf9EAWWYdiDkMkpbMdPggfh1EqHlVkMiTady6jOR3hyzGEHrIz2Ret0xHKMbiqkr9HS1JhNHDX9";
 const safeUrl = z.url().refine((url) => new URL(url).protocol === "https:");
+const mpPreference = z.object({ id: z.string(), init_point: safeUrl });
 const identifier = z
   .union([z.string().min(1), z.number().int()])
   .transform(String);
@@ -128,7 +129,11 @@ const abCheckout = z.object({
   devMode: z.boolean().optional(),
 });
 const stripe = (key: string) =>
-  new Stripe(key, { timeout: 10_000, maxNetworkRetries: 1 });
+  new Stripe(key, {
+    httpClient: Stripe.createFetchHttpClient(),
+    timeout: 10_000,
+    maxNetworkRetries: 1,
+  });
 
 function status(value: string): Payment["state"] {
   if (["paid", "approved", "PAID"].includes(value)) return "paid";
@@ -284,7 +289,7 @@ export async function createCheckout(
     const expiration = new Date(
       Date.parse(order.created_at) + 3_600_000,
     ).toISOString();
-    const response = z.object({ id: z.string(), init_point: safeUrl }).parse(
+    const response = mpPreference.parse(
       await auth(
         `${mp}/checkout/preferences`,
         key,
@@ -292,6 +297,7 @@ export async function createCheckout(
           external_reference: order.id,
           notification_url: `${hook}?source_news=webhooks`,
           expires: true,
+          expiration_date_from: order.created_at,
           expiration_date_to: expiration,
           back_urls: {
             success: returnUrl,
@@ -345,6 +351,42 @@ export async function recoverCheckout(
   order: Order,
   credential: Credential,
 ): Promise<Checkout | null> {
+  if (order.provider === "mercadopago") {
+    const key = credential.accessToken ?? credential.apiKey!;
+    const found = z
+      .object({ elements: z.array(z.object({ id: z.string() })) })
+      .parse(
+        await auth(
+          `${mp}/checkout/preferences/search?external_reference=${order.id}&limit=2`,
+          key,
+        ),
+      );
+    if (found.elements.length !== 1) return null;
+    const details = mpPreference
+      .extend({
+        external_reference: z.literal(order.id),
+        items: z.tuple([
+          z.object({
+            quantity: z.literal(1),
+            currency_id: z.literal("BRL"),
+            unit_price: z.number(),
+          }),
+        ]),
+      })
+      .parse(
+        await auth(
+          `${mp}/checkout/preferences/${encodeURIComponent(found.elements[0].id)}`,
+          key,
+        ),
+      );
+    if (Math.round(details.items[0].unit_price * 100) !== order.cents)
+      return null;
+    return {
+      id: details.id,
+      url: details.init_point,
+      expires: new Date(Date.parse(order.created_at) + 3_600_000).toISOString(),
+    };
+  }
   if (order.provider !== "abacatepay") return null;
   try {
     const found = await abApi(

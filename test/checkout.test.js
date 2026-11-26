@@ -4,7 +4,8 @@ import { test } from "node:test";
 import { openDatabase } from "#database";
 import { Store } from "#database/store";
 import { menus } from "#menus";
-import { seal, unseal } from "#payments";
+import { createCheckout, seal, unseal, webhook } from "#payments";
+import Stripe from "stripe";
 import { Sales } from "#sales";
 import { createServer } from "#server";
 
@@ -220,4 +221,135 @@ test("menus renderizam Components V2 e traduzem a herança da regra", () => {
   assert.equal(choice.label, "Usar o padrão do servidor");
   assert.equal(choice.default, true);
   assert.doesNotThrow(() => menus.store.editor().toJSON());
+});
+
+test("checkouts dos três provedores carregam referência e preço em BRL", async () => {
+  const originalFetch = globalThis.fetch;
+  const order = {
+    id: randomUUID(),
+    guild_id: randomUUID(),
+    product_id: randomUUID(),
+    product_name: "Produto",
+    cents: 500,
+    created_at: new Date().toISOString(),
+  };
+  const returnUrl = "https://bot.example.com/checkout/return";
+  const hookUrl = "https://bot.example.com/webhooks/test";
+  const credential = {
+    apiKey: "sk_test_local",
+    secret: "whsec_local",
+    sandbox: true,
+  };
+  const destinations = [];
+  globalThis.fetch = async (target, request) => {
+    const url = new URL(target);
+    destinations.push(url.hostname);
+    const body = String(request.body);
+    if (url.hostname === "api.stripe.com") {
+      const params = new URLSearchParams(body);
+      assert.equal(params.get("client_reference_id"), order.id);
+      assert.equal(params.get("line_items[0][price_data][unit_amount]"), "500");
+      assert.equal(params.get("line_items[0][price_data][currency]"), "brl");
+      assert.equal(
+        new Headers(request.headers).get("idempotency-key"),
+        order.id,
+      );
+      return Response.json({
+        id: "cs_test_local",
+        url: "https://checkout.stripe.com/test",
+      });
+    }
+    const data = JSON.parse(body);
+    if (url.hostname === "api.mercadopago.com") {
+      assert.equal(data.external_reference, order.id);
+      assert.equal(data.items[0].unit_price, 5);
+      assert.equal(data.items[0].currency_id, "BRL");
+      return Response.json({
+        id: "preference",
+        init_point: "https://www.mercadopago.com.br/checkout",
+      });
+    }
+    assert.equal(url.hostname, "api.abacatepay.com");
+    if (url.pathname.endsWith("/products/create")) {
+      assert.equal(data.price, 500);
+      assert.equal(data.currency, "BRL");
+      return Response.json({
+        success: true,
+        data: { id: "prod_local", price: 500 },
+      });
+    }
+    assert.equal(data.externalId, order.id);
+    assert.deepEqual(data.items, [{ id: "prod_local", quantity: 1 }]);
+    return Response.json({
+      success: true,
+      data: {
+        id: "bill_local",
+        externalId: order.id,
+        status: "PENDING",
+        amount: 500,
+        url: "https://app.abacatepay.com/pay/local",
+      },
+    });
+  };
+  try {
+    for (const [provider, id] of [
+      ["mercadopago", "preference"],
+      ["abacatepay", "bill_local"],
+      ["stripe", "cs_test_local"],
+    ]) {
+      assert.equal(
+        (
+          await createCheckout(
+            { ...order, provider },
+            credential,
+            hookUrl,
+            returnUrl,
+          )
+        ).id,
+        id,
+      );
+    }
+    assert.deepEqual(destinations, [
+      "api.mercadopago.com",
+      "api.abacatepay.com",
+      "api.abacatepay.com",
+      "api.stripe.com",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Stripe autentica o corpo bruto e ignora eventos de outro ambiente", async () => {
+  const api = new Stripe("sk_test_local");
+  const credential = {
+    apiKey: "sk_test_local",
+    secret: "whsec_local",
+    sandbox: true,
+  };
+  const payload = JSON.stringify({
+    type: "checkout.session.completed",
+    livemode: true,
+    data: { object: { id: "cs_live_1" } },
+  });
+  const signature = api.webhooks.generateTestHeaderString({
+    payload,
+    secret: credential.secret,
+  });
+  assert.equal(
+    await webhook("stripe", credential, {
+      body: Buffer.from(payload),
+      query: {},
+      header: () => signature,
+    }),
+    false,
+  );
+  assert.equal(
+    await webhook("stripe", credential, {
+      body: Buffer.from(payload.replace("true", "false")),
+      query: {},
+      header: () => signature,
+    }),
+    false,
+  );
 });

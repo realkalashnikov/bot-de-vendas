@@ -56,7 +56,9 @@ export type Order = {
 export class UserError extends Error {}
 
 export function commandMode(settings: Settings, name: string): Mode {
-  const overrides: Record<string, Mode> = JSON.parse(settings.overrides);
+  const overrides: Partial<Record<string, Mode>> = JSON.parse(
+    settings.overrides,
+  );
   return overrides[name] ?? settings.mode;
 }
 
@@ -211,6 +213,14 @@ export class Store {
   async disableProvider(guild: string, provider: Provider) {
     await this.db.query(
       "DELETE FROM payment_routes WHERE guild_id = $1 AND provider = $2",
+      guild,
+      provider,
+    );
+    await this.db.query(
+      `UPDATE settings SET default_provider = (
+      SELECT provider FROM payment_routes WHERE guild_id = $1 ORDER BY provider LIMIT 1
+    ) WHERE guild_id = $1 AND default_provider = $2
+    AND NOT EXISTS (SELECT 1 FROM payment_routes WHERE guild_id = $1 AND provider = $2)`,
       guild,
       provider,
     );

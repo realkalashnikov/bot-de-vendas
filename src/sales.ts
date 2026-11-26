@@ -163,7 +163,28 @@ export class Sales {
               credential,
               `${this.publicUrl}/webhooks/${account.provider}/${account.id}`,
               `${this.publicUrl}/checkout/return`,
-            )
+            ).catch(async (error: unknown) => {
+              const statusCode =
+                error instanceof ProviderError
+                  ? error.status
+                  : error && typeof error === "object" && "statusCode" in error
+                    ? error.statusCode
+                    : undefined;
+              if (
+                claimed &&
+                typeof statusCode === "number" &&
+                [400, 401, 403, 404, 422].includes(statusCode)
+              ) {
+                await this.store.db.query(
+                  "UPDATE orders SET state = 'review' WHERE id = $1 AND state = 'creating'",
+                  order.id,
+                );
+                throw new UserError(
+                  "O provedor recusou a criação do checkout. Confira a conta ou escolha outro provedor.",
+                );
+              }
+              throw error;
+            })
           : await recoverCheckout(order, credential);
       if (result) {
         await this.saveCheckout(order, result);

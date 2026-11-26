@@ -12,6 +12,7 @@
     "#database": "./dist/database/index.js",
     "#database/*": "./dist/database/*.js",
     "#discord": "./dist/discord/index.js",
+    "#discord/*": "./dist/discord/*.js",
     "#menus": "./dist/menus/index.js",
     "#menus/*": "./dist/menus/*.js",
     "#payments": "./dist/payments/index.js",
@@ -19,7 +20,7 @@
     "#server": "./dist/server.js"
   },
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc",
     "check": "tsc --noEmit",
     "format": "prettier --write src test",
     "format:check": "prettier --check src test",

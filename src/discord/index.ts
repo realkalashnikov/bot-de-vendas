@@ -176,6 +176,14 @@ export class Bot {
     const components = new Map(
       responders.map((responder) => [responder.key, responder]),
     );
+    if (
+      this.commands.size !== commands.length ||
+      components.size !== responders.length
+    ) {
+      throw new Error(
+        "Há comandos ou responders com identificadores duplicados.",
+      );
+    }
     for (const event of events) event.attach(this);
     this.client.on(Events.InteractionCreate, async (interaction) => {
       if (!interaction.inGuild() || !interaction.guild) return;

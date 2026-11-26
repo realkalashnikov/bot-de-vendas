@@ -99,7 +99,9 @@ export function createServer(
     const endpoint = `${base}/webhooks/${connection.provider}/${token.split(".")[0]}`;
     const { provider } = connection;
     const secret =
-      provider === "stripe" ? "Signing secret (whsec_…)" : "Segredo do webhook";
+      provider === "stripe"
+        ? "Segredo de assinatura (whsec_…)"
+        : "Segredo do webhook";
     const oauthOption =
       provider === "mercadopago" && mercadoOAuth
         ? '<button name="method" value="oauth">Conectar via OAuth do Mercado Pago</button>'
@@ -107,8 +109,8 @@ export function createServer(
     return page(
       `Conectar ${providerNames[provider]}`,
       `${message ? `<p role="alert">${escape(message)}</p>` : ""}<p>Cadastre este webhook no ambiente selecionado antes de conectar:</p><p><code>${escape(endpoint)}</code></p>
-      <form method="post"><label>Ambiente <select name="mode"><option value="test">Teste</option><option value="live">Produção</option></select></label><br>
-      <label>Chave da API ou access token <input type="password" name="apiKey" autocomplete="off" maxlength="1024"></label><br>
+      <form method="post"><input type="hidden" name="csrf" value="${sign(`csrf:${token}`)}"><label>Ambiente <select name="mode"><option value="test">Teste</option><option value="live">Produção</option></select></label><br>
+      <label>Chave da API ou token de acesso <input type="password" name="apiKey" autocomplete="off" maxlength="1024"></label><br>
       <label>${secret} <input type="password" name="secret" autocomplete="off" maxlength="1024" required></label><br>
       <button>Conectar com credenciais</button>${oauthOption}</form>`,
     );
@@ -234,135 +236,135 @@ export function createServer(
       .redirect(`/connect/${token}`);
   });
 
-  app.post<{ Params: { token: string }; Body: { method?: string } }>(
-    "/connect/:token",
-    async (req, reply) => {
-      const { token } = req.params;
-      if (
-        req.headers.origin !== base ||
-        !authorized(cookies(req.headers.cookie).store_auth, token)
-      )
-        return reply.code(403).send();
-      const connection = await sales.invite(token);
-      if (!connection || !(await canManage(connection)))
-        return reply.code(403).send();
-      const input = fields.safeParse(req.body);
-      if (
-        !input.success ||
-        (connection.provider === "abacatepay" &&
-          input.data.secret.length < 32) ||
-        (connection.provider === "stripe" &&
-          !input.data.secret.startsWith("whsec_"))
-      ) {
-        return reply
-          .code(400)
-          .type("text/html")
-          .send(
-            form(
-              token,
-              connection,
-              "Confirme o segredo do webhook e o ambiente.",
-            ),
-          );
-      }
-      const credential = {
-        sandbox: input.data.mode === "test",
-        secret: input.data.secret,
-      };
-      if (
-        req.body.method === "oauth" &&
-        connection.provider === "mercadopago" &&
-        mercadoOAuth
-      ) {
-        if (credential.sandbox)
-          return reply
-            .code(400)
-            .type("text/html")
-            .send(
-              form(
-                token,
-                connection,
-                "Use credenciais para testes e OAuth para produção.",
-              ),
-            );
-        const state = randomBytes(24).toString("base64url");
-        const verifier = randomBytes(32).toString("base64url");
-        const payload = Buffer.from(
-          JSON.stringify({ token, state, verifier, secret: credential.secret }),
-        ).toString("base64url");
-        const encrypted = seal(
-          { secret: payload, sandbox: false },
-          sales.key,
-          "oauth-mercadopago",
-        );
-        const challenge = createHash("sha256")
-          .update(verifier)
-          .digest("base64url");
-        const params = new URLSearchParams({
-          client_id: process.env.MERCADO_PAGO_CLIENT_ID!,
-          response_type: "code",
-          platform_id: "mp",
-          state,
-          redirect_uri: mercadoCallback,
-          code_challenge: challenge,
-          code_challenge_method: "S256",
-        });
-        return reply
-          .header("Set-Cookie", cookie("store_mp", encrypted))
-          .redirect(
-            `https://auth.mercadopago.com.br/authorization?${params}`,
-            303,
-          );
-      }
-      const apiKey = input.data.apiKey;
-      if (
-        !apiKey ||
-        apiKey.length < 16 ||
-        (connection.provider === "stripe" &&
-          !apiKey.match(
-            credential.sandbox ? /^(sk|rk)_test_/ : /^(sk|rk)_live_/,
-          )) ||
-        (connection.provider === "abacatepay" &&
-          !apiKey.startsWith(credential.sandbox ? "abc_dev_" : "abc_prod_"))
-      ) {
-        return reply
-          .code(400)
-          .type("text/html")
-          .send(
-            form(
-              token,
-              connection,
-              "Chave da API ausente, inválida ou de outro ambiente.",
-            ),
-          );
-      }
-      try {
-        await save(token, connection, { ...credential, apiKey });
-      } catch (error) {
-        return reply
-          .code(400)
-          .type("text/html")
-          .send(
-            form(
-              token,
-              connection,
-              error instanceof UserError
-                ? error.message
-                : "Não foi possível validar a conta. Confira a chave e as permissões no provedor.",
-            ),
-          );
-      }
+  app.post<{
+    Params: { token: string };
+    Body: { method?: string; csrf?: string };
+  }>("/connect/:token", async (req, reply) => {
+    const { token } = req.params;
+    if (
+      typeof req.body?.csrf !== "string" ||
+      !equal(sign(`csrf:${token}`), req.body.csrf) ||
+      !authorized(cookies(req.headers.cookie).store_auth, token)
+    )
+      return reply.code(403).send();
+    const connection = await sales.invite(token);
+    if (!connection || !(await canManage(connection)))
+      return reply.code(403).send();
+    const input = fields.safeParse(req.body);
+    if (
+      !input.success ||
+      (connection.provider === "abacatepay" && input.data.secret.length < 32) ||
+      (connection.provider === "stripe" &&
+        !input.data.secret.startsWith("whsec_"))
+    ) {
       return reply
-        .header("Set-Cookie", cookie("store_auth", "", 0))
+        .code(400)
         .type("text/html")
         .send(
-          page(
-            "Conta conectada",
-            "<p>Volte ao painel do Discord. O provedor já está ativo.</p>",
+          form(
+            token,
+            connection,
+            "Confirme o segredo do webhook e o ambiente.",
           ),
         );
-    },
-  );
+    }
+    const credential = {
+      sandbox: input.data.mode === "test",
+      secret: input.data.secret,
+    };
+    if (
+      req.body.method === "oauth" &&
+      connection.provider === "mercadopago" &&
+      mercadoOAuth
+    ) {
+      if (credential.sandbox)
+        return reply
+          .code(400)
+          .type("text/html")
+          .send(
+            form(
+              token,
+              connection,
+              "Use credenciais para testes e OAuth para produção.",
+            ),
+          );
+      const state = randomBytes(24).toString("base64url");
+      const verifier = randomBytes(32).toString("base64url");
+      const payload = Buffer.from(
+        JSON.stringify({ token, state, verifier, secret: credential.secret }),
+      ).toString("base64url");
+      const encrypted = seal(
+        { secret: payload, sandbox: false },
+        sales.key,
+        "oauth-mercadopago",
+      );
+      const challenge = createHash("sha256")
+        .update(verifier)
+        .digest("base64url");
+      const params = new URLSearchParams({
+        client_id: process.env.MERCADO_PAGO_CLIENT_ID!,
+        response_type: "code",
+        platform_id: "mp",
+        state,
+        redirect_uri: mercadoCallback,
+        code_challenge: challenge,
+        code_challenge_method: "S256",
+      });
+      return reply
+        .header("Set-Cookie", cookie("store_mp", encrypted))
+        .redirect(
+          `https://auth.mercadopago.com.br/authorization?${params}`,
+          303,
+        );
+    }
+    const apiKey = input.data.apiKey;
+    if (
+      !apiKey ||
+      apiKey.length < 16 ||
+      (connection.provider === "stripe" &&
+        !apiKey.match(
+          credential.sandbox ? /^(sk|rk)_test_/ : /^(sk|rk)_live_/,
+        )) ||
+      (connection.provider === "abacatepay" &&
+        !apiKey.startsWith(credential.sandbox ? "abc_dev_" : "abc_prod_"))
+    ) {
+      return reply
+        .code(400)
+        .type("text/html")
+        .send(
+          form(
+            token,
+            connection,
+            "Chave da API ausente, inválida ou de outro ambiente.",
+          ),
+        );
+    }
+    try {
+      await save(token, connection, { ...credential, apiKey });
+    } catch (error) {
+      return reply
+        .code(400)
+        .type("text/html")
+        .send(
+          form(
+            token,
+            connection,
+            error instanceof UserError
+              ? error.message
+              : "Não foi possível validar a conta. Confira a chave e as permissões no provedor.",
+          ),
+        );
+    }
+    return reply
+      .header("Set-Cookie", cookie("store_auth", "", 0))
+      .type("text/html")
+      .send(
+        page(
+          "Conta conectada",
+          "<p>Volte ao painel do Discord. O provedor já está ativo.</p>",
+        ),
+      );
+  });
 
   app.get("/oauth/mercadopago", async (req, reply) => {
     const input = oauthFields.safeParse(req.query);
