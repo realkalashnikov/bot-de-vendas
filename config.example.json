@@ -1,0 +1,6 @@
+{
+  "applicationId": "000000000000000000",
+  "database": { "type": "sqlite", "path": "data/store.sqlite" },
+  "http": { "host": "127.0.0.1", "port": 3000, "publicUrl": "https://bot.example.com" },
+  "prefixEnabled": false
+}

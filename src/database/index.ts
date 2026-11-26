@@ -1,0 +1,107 @@
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import pg from "pg";
+import type { Config } from "../config.js";
+import { requiredEnv } from "../config.js";
+
+export type Value = string | number | null;
+export interface Database {
+  query<T>(sql: string, ...values: Value[]): Promise<T[]>;
+  close(): Promise<void>;
+}
+
+const migration = `
+CREATE TABLE IF NOT EXISTS settings (
+  guild_id TEXT PRIMARY KEY,
+  prefix TEXT NOT NULL DEFAULT '!',
+  mode TEXT NOT NULL DEFAULT 'slash' CHECK (mode IN ('slash', 'prefix', 'both')),
+  default_provider TEXT,
+  command_revision INTEGER NOT NULL DEFAULT 0,
+  synced_revision INTEGER NOT NULL DEFAULT -1
+);
+CREATE TABLE IF NOT EXISTS command_modes (
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  command_name TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('slash', 'prefix', 'both')),
+  PRIMARY KEY (guild_id, command_name)
+);
+CREATE TABLE IF NOT EXISTS products (
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  cents INTEGER NOT NULL CHECK (cents BETWEEN 100 AND 99999999),
+  active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+  PRIMARY KEY (guild_id, id)
+);
+CREATE TABLE IF NOT EXISTS payment_accounts (
+  id TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  provider TEXT NOT NULL CHECK (provider IN ('mercadopago', 'stripe', 'abacatepay')),
+  secret_data TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_payment_account ON payment_accounts(guild_id, provider) WHERE active = 1;
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  request_id TEXT NOT NULL UNIQUE,
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  buyer_id TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  product_name TEXT NOT NULL,
+  cents INTEGER NOT NULL,
+  account_id TEXT NOT NULL REFERENCES payment_accounts(id),
+  state TEXT NOT NULL DEFAULT 'creating' CHECK (state IN ('creating', 'pending', 'paid', 'delivered', 'refunded', 'review')),
+  checkout_id TEXT,
+  checkout_url TEXT,
+  payment_id TEXT,
+  created_at TEXT NOT NULL,
+  paid_at TEXT,
+  delivered_by TEXT,
+  notice TEXT,
+  FOREIGN KEY (guild_id, product_id) REFERENCES products(guild_id, id),
+  UNIQUE (account_id, checkout_id),
+  UNIQUE (account_id, payment_id)
+);
+CREATE INDEX IF NOT EXISTS orders_by_buyer ON orders(guild_id, buyer_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS orders_by_guild ON orders(guild_id, created_at DESC);
+CREATE TABLE IF NOT EXISTS connections (
+  token_hash TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL REFERENCES settings(guild_id),
+  user_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+`;
+
+export async function openDatabase(config: Config["database"], url?: string): Promise<Database> {
+  if (config.type === "sqlite") {
+    if (config.path !== ":memory:") mkdirSync(dirname(config.path), { recursive: true });
+    const db = new DatabaseSync(config.path);
+    try {
+      db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;");
+      db.exec(`BEGIN; ${migration} COMMIT;`);
+    } catch (error) { db.close(); throw error; }
+    return {
+      // SQLite's $1 syntax binds named parameters, unlike PostgreSQL. Use numbered ? placeholders.
+      async query<T>(sql: string, ...values: Value[]) {
+        const bindings: Value[] = [];
+        const positional = sql.replace(/\$(\d+)/g, (_, number: string) => {
+          bindings.push(values[Number(number) - 1]);
+          return "?";
+        });
+        return db.prepare(positional).all(...bindings) as T[];
+      },
+      async close() { db.close(); },
+    };
+  }
+  const pool = new pg.Pool({ connectionString: url ?? requiredEnv("DATABASE_URL") });
+  try {
+    await pool.query(`BEGIN; SELECT pg_advisory_xact_lock(80319724); ${migration} COMMIT;`);
+  } catch (error) { await pool.end(); throw error; }
+  return {
+    async query<T>(sql: string, ...values: Value[]) { return (await pool.query(sql, values)).rows as T[]; },
+    close: () => pool.end(),
+  };
+}

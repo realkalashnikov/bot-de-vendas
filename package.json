@@ -1,0 +1,28 @@
+{
+  "name": "bot-de-vendas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "imports": { "#menus": "./dist/menus/index.js" },
+  "scripts": {
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.js",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "recover": "node --env-file-if-exists=.env dist/recover.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.28.1",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1",
+    "stripe": "^23.2.0",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.0.0",
+    "typescript": "^6.0.0"
+  }
+}
