@@ -1,6 +1,6 @@
-import { readConfig, snowflake } from "./config.js";
-import { openDatabase } from "./database/index.js";
-import { Store } from "./database/store.js";
+import { readConfig, snowflake } from "#config";
+import { openDatabase } from "#database";
+import { Store } from "#database/store";
 
 const guild = snowflake.safeParse(process.argv[2]);
 if (!guild.success) throw new Error("Uso: npm run recover -- <guild-id>");
@@ -11,5 +11,9 @@ try {
     overrides.configuracoes = "slash";
     settings.overrides = JSON.stringify(overrides);
   });
-  console.log("Configurações restauradas para slash. Reinicie o bot para sincronizar.");
-} finally { await db.close(); }
+  console.log(
+    "Configurações restauradas para slash. Reinicie o bot para sincronizar.",
+  );
+} finally {
+  await db.close();
+}

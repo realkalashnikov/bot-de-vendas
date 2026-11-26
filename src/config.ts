@@ -14,7 +14,11 @@ const fileSchema = z.strictObject({
     z.strictObject({ type: z.literal("sqlite"), path: z.string().min(1) }),
     z.strictObject({ type: z.literal("postgres") }),
   ]),
-  http: z.strictObject({ host: z.string().min(1), port: z.number().int().min(1).max(65535), publicUrl }),
+  http: z.strictObject({
+    host: z.string().min(1),
+    port: z.number().int().min(1).max(65535),
+    publicUrl,
+  }),
   prefixEnabled: z.boolean(),
 });
 
@@ -36,7 +40,11 @@ export function readSecrets() {
   if (credentialKey.length !== 32 || credentialKey.toString("base64") !== key) {
     throw new Error("CREDENTIAL_KEY deve ter 32 bytes codificados em base64.");
   }
-  return { token: requiredEnv("DISCORD_TOKEN"), clientSecret: requiredEnv("DISCORD_CLIENT_SECRET"), credentialKey };
+  return {
+    token: requiredEnv("DISCORD_TOKEN"),
+    clientSecret: requiredEnv("DISCORD_CLIENT_SECRET"),
+    credentialKey,
+  };
 }
 
 export type Secrets = ReturnType<typeof readSecrets>;

@@ -4,16 +4,31 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=24" },
-  "imports": { "#menus": "./dist/menus/index.js" },
+  "engines": {
+    "node": ">=24"
+  },
+  "imports": {
+    "#config": "./dist/config.js",
+    "#database": "./dist/database/index.js",
+    "#database/*": "./dist/database/*.js",
+    "#discord": "./dist/discord/index.js",
+    "#menus": "./dist/menus/index.js",
+    "#menus/*": "./dist/menus/*.js",
+    "#payments": "./dist/payments/index.js",
+    "#sales": "./dist/sales.js",
+    "#server": "./dist/server.js"
+  },
   "scripts": {
     "build": "tsc",
     "check": "tsc --noEmit",
+    "format": "prettier --write src test",
+    "format:check": "prettier --check src test",
     "test": "npm run build && node --test test/*.test.js",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "recover": "node --env-file-if-exists=.env dist/recover.js"
   },
   "dependencies": {
+    "@magicyan/discord": "^1.7.5",
     "discord.js": "^14.28.1",
     "fastify": "^5.12.8",
     "pg": "^8.23.1",
@@ -23,6 +38,7 @@
   "devDependencies": {
     "@types/node": "^24.0.0",
     "@types/pg": "^8.0.0",
+    "prettier": "^3.10.1",
     "typescript": "^6.0.0"
   }
 }

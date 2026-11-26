@@ -2,8 +2,8 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
-import type { Config } from "../config.js";
-import { requiredEnv } from "../config.js";
+import type { Config } from "#config";
+import { requiredEnv } from "#config";
 
 export type Value = string | number | null;
 export interface Database {
@@ -90,19 +90,44 @@ CREATE TABLE payment_routes (
 CREATE UNIQUE INDEX open_order ON orders(guild_id, buyer_id, product_id, account_id) WHERE state IN ('creating', 'pending');
 `;
 
+const paymentSchema = `
+ALTER TABLE orders ADD COLUMN create_attempted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN notice_at TEXT;
+ALTER TABLE payment_accounts ADD COLUMN refresh_until TEXT;
+`;
+
 async function migrate(db: Database) {
-  await db.query("CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY)");
-  for (const [index, sql] of [initialSchema, storefrontSchema].entries()) {
+  await db.query(
+    "CREATE TABLE IF NOT EXISTS schema_versions (version INTEGER PRIMARY KEY)",
+  );
+  for (const [index, sql] of [
+    initialSchema,
+    storefrontSchema,
+    paymentSchema,
+  ].entries()) {
     const version = index + 1;
-    if ((await db.query("SELECT version FROM schema_versions WHERE version = $1", version)).length) continue;
-    for (const statement of sql.split(";").filter((part) => part.trim())) await db.query(statement);
+    if (
+      (
+        await db.query(
+          "SELECT version FROM schema_versions WHERE version = $1",
+          version,
+        )
+      ).length
+    )
+      continue;
+    for (const statement of sql.split(";").filter((part) => part.trim()))
+      await db.query(statement);
     await db.query("INSERT INTO schema_versions VALUES ($1)", version);
   }
 }
 
-export async function openDatabase(config: Config["database"], url?: string): Promise<Database> {
+export async function openDatabase(
+  config: Config["database"],
+  url?: string,
+): Promise<Database> {
   if (config.type === "sqlite") {
-    if (config.path !== ":memory:") mkdirSync(dirname(config.path), { recursive: true });
+    if (config.path !== ":memory:")
+      mkdirSync(dirname(config.path), { recursive: true });
     const db = new DatabaseSync(config.path);
     const connection: Database = {
       // SQLite's $1 syntax binds named parameters, unlike PostgreSQL. Use numbered ? placeholders.
@@ -114,27 +139,50 @@ export async function openDatabase(config: Config["database"], url?: string): Pr
         });
         return db.prepare(positional).all(...bindings) as T[];
       },
-      async close() { db.close(); },
+      async close() {
+        db.close();
+      },
     };
     try {
-      db.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;");
+      db.exec(
+        "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; BEGIN IMMEDIATE;",
+      );
       await migrate(connection);
       db.exec("COMMIT");
-    } catch (error) { db.close(); throw error; }
+    } catch (error) {
+      db.close();
+      throw error;
+    }
     return connection;
   }
-  const pool = new pg.Pool({ connectionString: url ?? requiredEnv("DATABASE_URL") });
+  const pool = new pg.Pool({
+    connectionString: url ?? requiredEnv("DATABASE_URL"),
+  });
   try {
     const client = await pool.connect();
     try {
       await client.query("BEGIN; SELECT pg_advisory_xact_lock(80319724);");
-      await migrate({ async query<T>(sql: string, ...values: Value[]) { return (await client.query(sql, values)).rows as T[]; }, close: async () => {} });
+      await migrate({
+        async query<T>(sql: string, ...values: Value[]) {
+          return (await client.query(sql, values)).rows as T[];
+        },
+        close: async () => {},
+      });
       await client.query("COMMIT");
-    } catch (error) { await client.query("ROLLBACK"); throw error; }
-    finally { client.release(); }
-  } catch (error) { await pool.end(); throw error; }
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  } catch (error) {
+    await pool.end();
+    throw error;
+  }
   return {
-    async query<T>(sql: string, ...values: Value[]) { return (await pool.query(sql, values)).rows as T[]; },
+    async query<T>(sql: string, ...values: Value[]) {
+      return (await pool.query(sql, values)).rows as T[];
+    },
     close: () => pool.end(),
   };
 }
